@@ -6213,13 +6213,33 @@ async function asignarFechaEntrega(idx, iso){
 
 // Asigna el transporte desde la agenda y lo persiste. Sirve para completar las
 // entregas al interior antes de imprimir, sin ir al historial de ventas.
+let _transpPendiente = null;   // venta que espera el transporte que se está dando de alta
+
+// Dirección que la tabla de Transportes tiene para ese nombre ('' si no está)
+function _dirDeTransporte(nombre){
+  const n = String(nombre||'').trim().toLowerCase();
+  if(!n) return '';
+  const t = TRANSPORTES.find(x => String(x.nombre||'').trim().toLowerCase() === n);
+  return t ? String(t.dir || t.direccion || '') : '';
+}
+
 async function asignarTransporte(idx, nombre){
   const v = VENTAS[idx];
   if(!v) return;
+  // "➕ Nuevo transporte…" → abre el alta y vuelve solo a esta venta al guardar
+  if(nombre === '__nuevo__'){
+    _transpPendiente = idx;
+    abrirModal('modal-transporte');
+    setTimeout(()=>document.getElementById('mt-nombre')?.focus(), 150);
+    renderAgenda();   // devuelve el desplegable a lo que estaba
+    return;
+  }
+  const antes = _dirDeTransporte(v.transporte);   // dirección del transporte que tenía
   v.transporte = String(nombre||'').trim();
-  // Si el transporte está en la tabla, se completa la dirección sola
-  const t = TRANSPORTES.find(x => String(x.nombre||'').toLowerCase() === v.transporte.toLowerCase());
-  if(t && !String(v.transporteDir||'').trim()) v.transporteDir = t.direccion || '';
+  // Se completa la dirección sola, salvo que esté escrita a mano en el historial
+  const dirNueva = _dirDeTransporte(v.transporte);
+  const dirActual = String(v.transporteDir||'').trim();
+  if(!dirActual || dirActual === antes) v.transporteDir = dirNueva;
   renderAgenda();
   notify(v.transporte ? '🚚 Transporte: '+v.transporte : '🚚 Transporte sin asignar');
   await gsActualizarVenta(idx, {transporte: v.transporte, transporteDir: v.transporteDir || ''});
@@ -6321,6 +6341,7 @@ function renderAgenda(){
                 style="width:100%;font-size:10px;padding:2px 5px;background:var(--surface);border:1px solid ${String(v.transporte||'').trim()?'var(--border)':'var(--yellow)'};border-radius:5px;color:var(--text)">
           <option value="">🚚 sin transporte…</option>
           ${TRANSPORTES.map(t=>`<option${String(v.transporte||'')===t.nombre?' selected':''}>${t.nombre}</option>`).join('')}
+          <option value="__nuevo__">➕ Nuevo transporte…</option>
         </select>
       </div>`:''}
       <div style="display:flex;gap:5px;margin-top:7px;align-items:center;flex-wrap:wrap">
@@ -6387,7 +6408,7 @@ function renderAgenda(){
             <td style="text-align:right;font-family:var(--mono)">${Math.round(parseFloat(o.v.cant)||0).toLocaleString('es-AR')} L${tamboresVenta(o.v)?' · '+tamboresVenta(o.v)+'🛢️':''}</td>
             <td>${o.v.zona||'—'}</td>
             <td>${L.loc}</td>
-            <td>${usaTransporte(o.v)?`<select onchange="asignarTransporte(${o.i}, this.value)" style="font-size:11px;padding:2px 5px;background:var(--surface2);border:1px solid ${String(o.v.transporte||'').trim()?'var(--border)':'var(--yellow)'};border-radius:5px;color:var(--text)"><option value="">🚚 sin transporte…</option>${TRANSPORTES.map(t=>`<option${String(o.v.transporte||'')===t.nombre?' selected':''}>${t.nombre}</option>`).join('')}</select>`:'—'}</td>
+            <td>${usaTransporte(o.v)?`<select onchange="asignarTransporte(${o.i}, this.value)" style="font-size:11px;padding:2px 5px;background:var(--surface2);border:1px solid ${String(o.v.transporte||'').trim()?'var(--border)':'var(--yellow)'};border-radius:5px;color:var(--text)"><option value="">🚚 sin transporte…</option>${TRANSPORTES.map(t=>`<option${String(o.v.transporte||'')===t.nombre?' selected':''}>${t.nombre}</option>`).join('')}<option value="__nuevo__">➕ Nuevo transporte…</option></select>`:'—'}</td>
             <td><input type="date" value="${iso}" onchange="asignarFechaEntrega(${o.i}, this.value)" style="font-size:11px;padding:2px 5px;background:var(--surface2);border:1px solid var(--border);border-radius:5px;color:var(--text)"></td>
             <td style="white-space:nowrap">
               <button class="btn btn-ghost btn-sm" style="padding:2px 8px;font-size:10px" onclick="agendaIrASemana('${iso}')">Ir</button>
@@ -7752,6 +7773,12 @@ async function guardarTransporte(){
   notify('✓ Transporte guardado');
   ['mt-nombre','mt-dir','mt-loc','mt-prov','mt-tel','mt-contacto','mt-obs']
     .forEach(id=>{document.getElementById(id).value='';});
+  // Si el alta salió de la agenda, se lo asigna a esa venta y vuelve ahí
+  if(_transpPendiente !== null){
+    const idx = _transpPendiente;
+    _transpPendiente = null;
+    await asignarTransporte(idx, transporte.nombre);
+  }
   await gsGuardarTransporte(transporte);
 }
 
