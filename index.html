@@ -6211,6 +6211,27 @@ async function asignarFechaEntrega(idx, iso){
   await gsActualizarVenta(idx, {fechaEntrega: v.fechaEntrega});
 }
 
+// Asigna el transporte desde la agenda y lo persiste. Sirve para completar las
+// entregas al interior antes de imprimir, sin ir al historial de ventas.
+async function asignarTransporte(idx, nombre){
+  const v = VENTAS[idx];
+  if(!v) return;
+  v.transporte = String(nombre||'').trim();
+  // Si el transporte está en la tabla, se completa la dirección sola
+  const t = TRANSPORTES.find(x => String(x.nombre||'').toLowerCase() === v.transporte.toLowerCase());
+  if(t && !String(v.transporteDir||'').trim()) v.transporteDir = t.direccion || '';
+  renderAgenda();
+  notify(v.transporte ? '🚚 Transporte: '+v.transporte : '🚚 Transporte sin asignar');
+  await gsActualizarVenta(idx, {transporte: v.transporte, transporteDir: v.transporteDir || ''});
+}
+
+// ¿Esta entrega viaja por transporte? Para el retiro en depósito no tiene sentido.
+function usaTransporte(v){
+  if(String(v.zona||'').toLowerCase().includes('retira')) return false;
+  if(String(v.entrega||'') === 'Retiro cliente') return false;
+  return String(v.zona||'')==='Interior' || String(v.entrega||'')==='Envío transporte' || !!String(v.transporte||'').trim();
+}
+
 // Quita la fecha y devuelve la entrega a la columna "Sin fecha"
 async function quitarFechaEntrega(idx){
   const v = VENTAS[idx];
@@ -6294,6 +6315,14 @@ function renderAgenda(){
       </div>
       <div style="margin-top:4px;display:flex;gap:4px;flex-wrap:wrap;align-items:center">${chipZona(v.zona)}${!ocupaCamioneta(v)?'<span style="background:#8b94b022;color:#8b94b0;padding:1px 7px;border-radius:20px;font-size:10px">no ocupa camioneta</span>':''}</div>
       <div style="font-size:11px;color:var(--muted);margin-top:4px">📍 ${L.loc}${L.tel&&L.tel!=='—'?' · 📞 '+L.tel:''}</div>
+      ${usaTransporte(v)?`
+      <div style="margin-top:6px">
+        <select onchange="asignarTransporte(${o.i}, this.value)"
+                style="width:100%;font-size:10px;padding:2px 5px;background:var(--surface);border:1px solid ${String(v.transporte||'').trim()?'var(--border)':'var(--yellow)'};border-radius:5px;color:var(--text)">
+          <option value="">🚚 sin transporte…</option>
+          ${TRANSPORTES.map(t=>`<option${String(v.transporte||'')===t.nombre?' selected':''}>${t.nombre}</option>`).join('')}
+        </select>
+      </div>`:''}
       <div style="display:flex;gap:5px;margin-top:7px;align-items:center;flex-wrap:wrap">
         <input type="date" value="${(()=>{const f=fechaEntregaDate(v);return f?_fmtISO(f):'';})()}"
                onchange="asignarFechaEntrega(${o.i}, this.value)"
@@ -6349,7 +6378,7 @@ function renderAgenda(){
       <div style="font-size:12px;font-weight:600;color:var(--accent2)">📆 Otras fechas programadas (${fueraSemana.length})</div>
       <div style="font-size:11px;color:var(--muted);margin:4px 0 10px">Entregas agendadas fuera de la grilla de arriba (otras semanas, o un domingo). Cambiales la fecha desde acá, o tocá «Ir» para ver esa semana.</div>
       <div class="table-wrap"><table>
-        <thead><tr><th>Fecha</th><th>Cliente</th><th>Litros</th><th>Zona</th><th>Localidad</th><th>Cambiar fecha</th><th></th></tr></thead>
+        <thead><tr><th>Fecha</th><th>Cliente</th><th>Litros</th><th>Zona</th><th>Localidad</th><th>Transporte</th><th>Cambiar fecha</th><th></th></tr></thead>
         <tbody>${fueraSemana.map(o=>{
           const f=fechaEntregaDate(o.v), L=logisticaVenta(o.v), iso=_fmtISO(f);
           return `<tr>
@@ -6358,6 +6387,7 @@ function renderAgenda(){
             <td style="text-align:right;font-family:var(--mono)">${Math.round(parseFloat(o.v.cant)||0).toLocaleString('es-AR')} L${tamboresVenta(o.v)?' · '+tamboresVenta(o.v)+'🛢️':''}</td>
             <td>${o.v.zona||'—'}</td>
             <td>${L.loc}</td>
+            <td>${usaTransporte(o.v)?`<select onchange="asignarTransporte(${o.i}, this.value)" style="font-size:11px;padding:2px 5px;background:var(--surface2);border:1px solid ${String(o.v.transporte||'').trim()?'var(--border)':'var(--yellow)'};border-radius:5px;color:var(--text)"><option value="">🚚 sin transporte…</option>${TRANSPORTES.map(t=>`<option${String(o.v.transporte||'')===t.nombre?' selected':''}>${t.nombre}</option>`).join('')}</select>`:'—'}</td>
             <td><input type="date" value="${iso}" onchange="asignarFechaEntrega(${o.i}, this.value)" style="font-size:11px;padding:2px 5px;background:var(--surface2);border:1px solid var(--border);border-radius:5px;color:var(--text)"></td>
             <td style="white-space:nowrap">
               <button class="btn btn-ghost btn-sm" style="padding:2px 8px;font-size:10px" onclick="agendaIrASemana('${iso}')">Ir</button>
