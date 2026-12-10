@@ -6103,8 +6103,22 @@ function _fmtDMY(d){ return String(d.getDate()).padStart(2,'0')+'/'+String(d.get
 function _fmtISO(d){ return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
 function _mismaFecha(a,b){ return a && b && a.getFullYear()===b.getFullYear() && a.getMonth()===b.getMonth() && a.getDate()===b.getDate(); }
 
-// La fecha de entrega puede volver de Sheets como texto DD/MM/AAAA o como fecha ISO
-function fechaEntregaDate(v){ return _stockFechaADate(v.fechaEntrega); }
+// Mientras se tipea el año, el campo de fecha pasa por valores VÁLIDOS pero absurdos
+// (0002, 0020, 0202, 1902...) y dispara el change con esa fecha. Sin este filtro la
+// entrega se agendaba en un año imposible y desaparecía de la agenda.
+function _fechaPlausible(d){
+  if(!d || isNaN(d.getTime())) return false;
+  const a = d.getFullYear(), hoy = new Date().getFullYear();
+  return a >= hoy - 1 && a <= hoy + 2;
+}
+
+// La fecha de entrega puede volver de Sheets como texto DD/MM/AAAA o como fecha ISO.
+// Una fecha fuera de rango se trata como "sin fecha": así una entrega nunca queda
+// invisible por un dato mal cargado, aparece en la columna Sin fecha y se puede arreglar.
+function fechaEntregaDate(v){
+  const d = _stockFechaADate(v.fechaEntrega);
+  return _fechaPlausible(d) ? d : null;
+}
 
 // Tambores que ocupa la venta (200 L cada uno)
 function tamboresVenta(v){
@@ -6179,6 +6193,13 @@ async function asignarFechaEntrega(idx, iso){
   // fecha previa, el vacío se ignora. Para borrar una fecha existente está la ✕.
   if(!iso && !teniaFecha) return;
   const d = iso ? _stockFechaADate(iso) : null;
+  // Año a medio tipear o fuera de rango: no se guarda nada.
+  if(iso && !_fechaPlausible(d)){
+    // Con el año a medio escribir (0002, 0202) no se avisa nada, molestaría.
+    // Con un año completo pero disparatado sí, porque es un error de tipeo real.
+    if(d && d.getFullYear() >= 1000) notify('⚠️ Revisá el año de la fecha de entrega');
+    return;
+  }
   v.fechaEntrega = d ? _fmtDMY(d) : '';
   // Si la fecha cae fuera de la semana que se está mirando, la agenda salta a esa
   // semana. Antes la tarjeta desaparecía de la vista y parecía que no se había guardado.
