@@ -6375,7 +6375,17 @@ function renderAgenda(){
 // Tres impresos comparten el mismo armado: hoja de ruta de un día, semana completa
 // y todo lo pendiente. El filtro de zona de la pantalla se respeta en los tres.
 
-const _COLS_RUTA = ['#','Cliente','Dirección','Localidad','Teléfono','Producto','Cant.','Zona','Cobro','Firma'];
+const _COLS_RUTA = ['#','Cliente','Dirección','Localidad','Teléfono','Producto','Cant.','Zona','Transporte','Importe','Cobro','Firma'];
+
+// Los nombres de producto son larguísimos y se comen el ancho de la hoja.
+// En el impreso va solo lo que distingue una modalidad de otra.
+function _prodCorto(nombre){
+  return String(nombre||'')
+    .replace('Alcohol de Cereal ( tridestilado) EXTRA NEUTRO ','Cereal ')
+    .replace('Alcohol de Cereal (tridestilado) EXTRA NEUTRO','Cereal')
+    .replace('Alcohol Etílico al 96% Buen gusto ','Etílico ')
+    .trim() || '—';
+}
 
 function _estiloImpresion(){
   return `<style>
@@ -6391,6 +6401,9 @@ function _estiloImpresion(){
     .salto{page-break-after:always}
     .sub{color:#666;margin:0;font-size:11px}
     .alerta{color:#b45309;font-weight:bold}
+    .cobrar{color:#b00020;font-weight:bold}
+    .chico{font-size:9px;color:#666}
+    .totales td{background:#eef1f6;font-weight:bold;border-top:2px solid #1a3a6e;font-size:11px}
   </style>`;
 }
 function _encabezadoRuta(){
@@ -6399,19 +6412,42 @@ function _encabezadoRuta(){
 function _filasRuta(items){
   return items.map((o,k)=>{
     const v=o.v, L=logisticaVenta(v);
+    const pagado = String(v.pagado||'')==='Sí';
+    // El transporte solo se muestra si la venta tiene uno cargado de verdad; si no,
+    // la ficha del cliente devuelve la forma de entrega y quedaría "envio a cliente"
+    // en una columna que dice Transporte.
+    const transp = String(v.transporte||'').trim();
+    const extraT = [v.transporteModo, v.transporteDir].filter(x=>x && String(x).trim() && String(x)!=='—').join(' · ');
     return `<tr>
       <td style="text-align:center;font-weight:bold">${v.ordenEntrega||k+1}</td>
       <td>${v.cliente}</td>
       <td>${L.dir}</td>
       <td>${L.loc}</td>
       <td>${L.tel}</td>
-      <td>${v.producto}</td>
-      <td style="text-align:right">${Math.round(parseFloat(v.cant)||0).toLocaleString('es-AR')} L</td>
+      <td>${_prodCorto(v.producto)}</td>
+      <td style="text-align:right;white-space:nowrap">${Math.round(parseFloat(v.cant)||0).toLocaleString('es-AR')} L</td>
       <td>${v.zona||'—'}</td>
-      <td>${String(v.pagado||'')==='Sí'?'PAGADO':'A COBRAR $'+Math.round(v.total||0).toLocaleString('es-AR')}</td>
-      <td style="width:90px"></td>
+      <td>${transp ? transp + (extraT?`<br><span class="chico">${extraT}</span>`:'') : '—'}</td>
+      <td style="text-align:right;white-space:nowrap">$${Math.round(v.total||0).toLocaleString('es-AR')}</td>
+      <td class="${pagado?'':'cobrar'}">${pagado?'PAGADO':'A COBRAR'}</td>
+      <td style="width:80px"></td>
     </tr>`;
   }).join('');
+}
+
+// Fila de totales al pie de cada tabla
+function _totalesRuta(items){
+  const lts = items.filter(o=>ocupaCamioneta(o.v)).reduce((s,o)=>s+(parseFloat(o.v.cant)||0),0);
+  const imp = items.reduce((s,o)=>s+(parseFloat(o.v.total)||0),0);
+  const cob = items.filter(o=>String(o.v.pagado||'')!=='Sí').reduce((s,o)=>s+(parseFloat(o.v.total)||0),0);
+  return `<tr class="totales">
+    <td colspan="6" style="text-align:right">TOTALES</td>
+    <td style="text-align:right;white-space:nowrap">${Math.round(lts).toLocaleString('es-AR')} L</td>
+    <td colspan="2"></td>
+    <td style="text-align:right;white-space:nowrap">$${Math.round(imp).toLocaleString('es-AR')}</td>
+    <td class="${cob>0?'cobrar':''}" style="white-space:nowrap">${cob>0?'$'+Math.round(cob).toLocaleString('es-AR'):'—'}</td>
+    <td></td>
+  </tr>`;
 }
 // Resumen de carga de un grupo de entregas
 function _resumenCarga(items){
@@ -6419,8 +6455,10 @@ function _resumenCarga(items){
   const lts = carga.reduce((s,o)=>s+(parseFloat(o.v.cant)||0),0);
   const tam = carga.reduce((s,o)=>s+tamboresVenta(o.v),0);
   const viajes = viajesNecesarios(items);
+  const cob = items.filter(o=>String(o.v.pagado||'')!=='Sí').reduce((s,o)=>s+(parseFloat(o.v.total)||0),0);
   return `${items.length} ${items.length===1?'parada':'paradas'} · ${Math.round(lts).toLocaleString('es-AR')} L en camioneta`
        + (tam?` · ${tam} ${tam===1?'tambor':'tambores'}`:'')
+       + (cob>0?` · <span class="cobrar">a cobrar $${Math.round(cob).toLocaleString('es-AR')}</span>`:' · todo pagado')
        + (viajes>1?` · <span class="alerta">no entra en un viaje: ${viajes} viajes</span>`:'');
 }
 function _abrirImpresion(html){
@@ -6451,7 +6489,7 @@ function imprimirHojaRuta(iso){
   _abrirImpresion(`<html><head><meta charset="utf-8">${_estiloImpresion()}</head><body>
     <h2>🚚 Hoja de Ruta — ${_nombreDia(d)} ${_fmtDMY(d)}</h2>
     <p class="sub">${_resumenCarga(items)} · capacidad ${CAP_VIAJE.litros} L por viaje${_textoFiltro()}</p>
-    <table><thead>${_encabezadoRuta()}</thead><tbody>${_filasRuta(items)}</tbody></table>
+    <table><thead>${_encabezadoRuta()}</thead><tbody>${_filasRuta(items)}${_totalesRuta(items)}</tbody></table>
   </body></html>`);
 }
 
@@ -6468,7 +6506,7 @@ function imprimirSemanaAgenda(){
     <div class="grupo ${i<grupos.length-1?'salto':''}">
       <h3>${_nombreDia(g.d)} ${_fmtDMY(g.d)}</h3>
       <p class="sub">${_resumenCarga(g.items)}</p>
-      <table><thead>${_encabezadoRuta()}</thead><tbody>${_filasRuta(g.items)}</tbody></table>
+      <table><thead>${_encabezadoRuta()}</thead><tbody>${_filasRuta(g.items)}${_totalesRuta(g.items)}</tbody></table>
     </div>`).join('');
   const total = grupos.reduce((s,g)=>s+g.items.length,0);
   _abrirImpresion(`<html><head><meta charset="utf-8">${_estiloImpresion()}</head><body>
@@ -6498,13 +6536,13 @@ function imprimirTodaLaAgenda(){
     <div class="grupo">
       <h3>${_nombreDia(g.d)} ${_fmtDMY(g.d)}</h3>
       <p class="sub">${_resumenCarga(g.items)}</p>
-      <table><thead>${_encabezadoRuta()}</thead><tbody>${_filasRuta(g.items)}</tbody></table>
+      <table><thead>${_encabezadoRuta()}</thead><tbody>${_filasRuta(g.items)}${_totalesRuta(g.items)}</tbody></table>
     </div>`).join('');
   if(sinFecha.length){
     cuerpo += `<div class="grupo">
       <h3>📥 Sin fecha asignada</h3>
       <p class="sub">${_resumenCarga(sinFecha)}</p>
-      <table><thead>${_encabezadoRuta()}</thead><tbody>${_filasRuta(sinFecha)}</tbody></table>
+      <table><thead>${_encabezadoRuta()}</thead><tbody>${_filasRuta(sinFecha)}${_totalesRuta(sinFecha)}</tbody></table>
     </div>`;
   }
   _abrirImpresion(`<html><head><meta charset="utf-8">${_estiloImpresion()}</head><body>
