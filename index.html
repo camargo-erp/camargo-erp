@@ -6088,6 +6088,9 @@ let _agendaLunes = null;   // lunes de la semana que se está mostrando
 let _agendaDragIdx = null; // índice de la venta que se está arrastrando
 
 const DIAS_SEM = ['Lunes','Martes','Miércoles','Jueves','Viernes','Sábado'];
+// La grilla muestra de lunes a sábado, pero una entrega se puede agendar cualquier día
+const DIAS_SEM7 = ['Lunes','Martes','Miércoles','Jueves','Viernes','Sábado','Domingo'];
+function _nombreDia(d){ return DIAS_SEM7[(d.getDay()+6)%7] || ''; }
 
 function _lunesDe(d){
   const x = new Date(d);
@@ -6126,6 +6129,14 @@ function viajesNecesarios(items){
   return viajes;
 }
 
+// Lleva la agenda a la semana donde cae una fecha
+function agendaIrASemana(iso){
+  const d = _stockFechaADate(iso);
+  if(!d) return;
+  _agendaLunes = _lunesDe(d);
+  renderAgenda();
+}
+
 function agendaSemana(delta){
   if(!_agendaLunes) _agendaLunes = _lunesDe(new Date());
   if(delta===0) _agendaLunes = _lunesDe(new Date());
@@ -6161,11 +6172,30 @@ function agendaDrop(e, iso, el){
 async function asignarFechaEntrega(idx, iso){
   const v = VENTAS[idx];
   if(!v) return;
+  const teniaFecha = !!fechaEntregaDate(v);
+  // Mientras se tipea una fecha, el input de fecha reporta valores vacíos intermedios.
+  // Antes cada uno de esos vacíos disparaba el re-render, que destruía el campo que se
+  // estaba completando: por eso era imposible cargar una fecha a mano. Si no había
+  // fecha previa, el vacío se ignora. Para borrar una fecha existente está la ✕.
+  if(!iso && !teniaFecha) return;
   const d = iso ? _stockFechaADate(iso) : null;
   v.fechaEntrega = d ? _fmtDMY(d) : '';
+  // Si la fecha cae fuera de la semana que se está mirando, la agenda salta a esa
+  // semana. Antes la tarjeta desaparecía de la vista y parecía que no se había guardado.
+  if(d) _agendaLunes = _lunesDe(d);
   renderAgenda();
   notify(d ? '📅 Entrega para el '+v.fechaEntrega : '📅 Entrega sin fecha');
   await gsActualizarVenta(idx, {fechaEntrega: v.fechaEntrega});
+}
+
+// Quita la fecha y devuelve la entrega a la columna "Sin fecha"
+async function quitarFechaEntrega(idx){
+  const v = VENTAS[idx];
+  if(!v) return;
+  v.fechaEntrega = '';
+  renderAgenda();
+  notify('📅 Entrega devuelta a Sin fecha');
+  await gsActualizarVenta(idx, {fechaEntrega: ''});
 }
 
 // Sube o baja una parada dentro del día y renumera todo el día
@@ -6213,7 +6243,7 @@ function renderAgenda(){
   const fueraSemana = pend.filter(o=>{
     const f = fechaEntregaDate(o.v);
     return f && !dias.some(d=>_mismaFecha(d,f));
-  });
+  }).sort((a,b)=>fechaEntregaDate(a.v)-fechaEntregaDate(b.v));
 
   const chipZona = z => {
     const t = String(z||'');
@@ -6230,7 +6260,7 @@ function renderAgenda(){
     <div draggable="true" ondragstart="agendaDragStart(event,${o.i})"
          style="background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:9px 10px;margin-bottom:8px;cursor:grab">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px">
-        <div style="font-weight:600;font-size:12px;line-height:1.3">${conOrden&&v.ordenEntrega?'<span style="color:var(--accent2)">'+v.ordenEntrega+'.</span> ':''}${v.cliente}</div>
+        <div style="font-weight:600;font-size:12px;line-height:1.3"><span style="color:var(--muted);cursor:grab" title="Arrastrá desde acá">⠿</span> ${conOrden&&v.ordenEntrega?'<span style="color:var(--accent2)">'+v.ordenEntrega+'.</span> ':''}${v.cliente}</div>
         ${conOrden?`<div style="display:flex;gap:2px">
           <button class="btn btn-ghost" style="padding:0 5px;font-size:10px;line-height:18px" onclick="moverOrden(${o.i},-1)" title="Subir">▲</button>
           <button class="btn btn-ghost" style="padding:0 5px;font-size:10px;line-height:18px" onclick="moverOrden(${o.i},1)" title="Bajar">▼</button>
@@ -6247,6 +6277,7 @@ function renderAgenda(){
                style="font-size:10px;padding:2px 5px;background:var(--surface);border:1px solid var(--border);border-radius:5px;color:var(--text)">
         <button class="btn btn-success btn-sm" style="padding:2px 8px;font-size:10px" onclick="marcarEntregado(${o.i})">✅</button>
         <button class="btn btn-ghost btn-sm" style="padding:2px 8px;font-size:10px" onclick="imprimirRemito(${o.i})">🖨️</button>
+        ${fechaEntregaDate(v)?`<button class="btn btn-ghost btn-sm" style="padding:2px 8px;font-size:10px;color:var(--yellow)" onclick="quitarFechaEntrega(${o.i})" title="Quitar la fecha">✕</button>`:''}
       </div>
     </div>`;
   };
@@ -6290,7 +6321,29 @@ function renderAgenda(){
         ${dias.map(colDia).join('')}
       </div>
     </div>
-    ${fueraSemana.length?`<div style="margin-top:12px;font-size:11px;color:var(--muted)">📌 Hay ${fueraSemana.length} ${fueraSemana.length===1?'entrega programada':'entregas programadas'} fuera de esta semana.</div>`:''}
+    ${fueraSemana.length?`
+    <div style="margin-top:16px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:12px">
+      <div style="font-size:12px;font-weight:600;color:var(--accent2)">📆 Otras fechas programadas (${fueraSemana.length})</div>
+      <div style="font-size:11px;color:var(--muted);margin:4px 0 10px">Entregas agendadas fuera de la grilla de arriba (otras semanas, o un domingo). Cambiales la fecha desde acá, o tocá «Ir» para ver esa semana.</div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Fecha</th><th>Cliente</th><th>Litros</th><th>Zona</th><th>Localidad</th><th>Cambiar fecha</th><th></th></tr></thead>
+        <tbody>${fueraSemana.map(o=>{
+          const f=fechaEntregaDate(o.v), L=logisticaVenta(o.v), iso=_fmtISO(f);
+          return `<tr>
+            <td style="font-family:var(--mono);color:var(--accent2)">${_nombreDia(f).slice(0,3)} ${_fmtDMY(f)}</td>
+            <td>${o.v.cliente}</td>
+            <td style="text-align:right;font-family:var(--mono)">${Math.round(parseFloat(o.v.cant)||0).toLocaleString('es-AR')} L${tamboresVenta(o.v)?' · '+tamboresVenta(o.v)+'🛢️':''}</td>
+            <td>${o.v.zona||'—'}</td>
+            <td>${L.loc}</td>
+            <td><input type="date" value="${iso}" onchange="asignarFechaEntrega(${o.i}, this.value)" style="font-size:11px;padding:2px 5px;background:var(--surface2);border:1px solid var(--border);border-radius:5px;color:var(--text)"></td>
+            <td style="white-space:nowrap">
+              <button class="btn btn-ghost btn-sm" style="padding:2px 8px;font-size:10px" onclick="agendaIrASemana('${iso}')">Ir</button>
+              <button class="btn btn-ghost btn-sm" style="padding:2px 8px;font-size:10px;color:var(--yellow)" onclick="quitarFechaEntrega(${o.i})" title="Quitar la fecha">✕</button>
+            </td>
+          </tr>`;
+        }).join('')}</tbody>
+      </table></div>
+    </div>`:''}
   `;
 }
 
