@@ -6184,8 +6184,25 @@ function agendaDrop(e, iso, el){
   asignarFechaEntrega(idx, iso);
 }
 
+// El input de fecha avisa de cada cambio mientras se tipea: al escribir el día "14"
+// manda primero el 1 (fecha válida: 01/12) y recién después el 14. Antes se guardaba
+// ese 1 y el re-render mataba el campo, así que no había forma de llegar a escribir
+// el 4. Ahora se espera a que deje de tipear; al salir del campo se aplica enseguida.
+let _timerFechaEntrega = null;
+
+function programarFechaEntrega(idx, iso, inp){
+  clearTimeout(_timerFechaEntrega);
+  _timerFechaEntrega = setTimeout(()=>asignarFechaEntrega(idx, iso, inp), 900);
+}
+
+// Al salir del campo no hay más que esperar: se aplica ya
+function confirmarFechaEntrega(idx, iso){
+  clearTimeout(_timerFechaEntrega);
+  asignarFechaEntrega(idx, iso);
+}
+
 // Asigna (o borra, con iso vacío) la fecha de entrega y la persiste
-async function asignarFechaEntrega(idx, iso){
+async function asignarFechaEntrega(idx, iso, inp){
   const v = VENTAS[idx];
   if(!v) return;
   const teniaFecha = !!fechaEntregaDate(v);
@@ -6202,11 +6219,15 @@ async function asignarFechaEntrega(idx, iso){
     if(d && d.getFullYear() >= 1000) notify('⚠️ Revisá el año de la fecha de entrega');
     return;
   }
-  v.fechaEntrega = d ? _fmtDMY(d) : '';
+  const nueva = d ? _fmtDMY(d) : '';
+  if(nueva === (v.fechaEntrega || '')) return;   // misma fecha: no hay nada que guardar
+  v.fechaEntrega = nueva;
   // Si la fecha cae fuera de la semana que se está mirando, la agenda salta a esa
   // semana. Antes la tarjeta desaparecía de la vista y parecía que no se había guardado.
   if(d) _agendaLunes = _lunesDe(d);
-  renderAgenda();
+  // Si todavía está parado en el campo, no se redibuja: lo haría desaparecer. Al salir
+  // del campo se dispara confirmarFechaEntrega y ahí sí se redibuja.
+  if(!(inp && document.activeElement === inp)) renderAgenda();
   notify(d ? '📅 Entrega para el '+v.fechaEntrega : '📅 Entrega sin fecha');
   await gsActualizarVenta(idx, {fechaEntrega: v.fechaEntrega});
 }
@@ -6346,7 +6367,8 @@ function renderAgenda(){
       </div>`:''}
       <div style="display:flex;gap:5px;margin-top:7px;align-items:center;flex-wrap:wrap">
         <input type="date" value="${(()=>{const f=fechaEntregaDate(v);return f?_fmtISO(f):'';})()}"
-               onchange="asignarFechaEntrega(${o.i}, this.value)"
+               onchange="programarFechaEntrega(${o.i}, this.value, this)"
+               onblur="confirmarFechaEntrega(${o.i}, this.value)"
                style="font-size:10px;padding:2px 5px;background:var(--surface);border:1px solid var(--border);border-radius:5px;color:var(--text)">
         <button class="btn btn-success btn-sm" style="padding:2px 8px;font-size:10px" onclick="marcarEntregado(${o.i})">✅</button>
         <button class="btn btn-ghost btn-sm" style="padding:2px 8px;font-size:10px" onclick="imprimirRemito(${o.i})">🖨️</button>
@@ -6410,7 +6432,7 @@ function renderAgenda(){
             <td>${!ocupaCamioneta(o.v)?'<span style="background:#8b94b022;color:#8b94b0;padding:1px 7px;border-radius:20px;font-size:10px;white-space:nowrap">🏠 retira</span>':(o.v.zona||'—')}</td>
             <td>${L.loc}</td>
             <td>${usaTransporte(o.v)?`<select onchange="asignarTransporte(${o.i}, this.value)" style="font-size:11px;padding:2px 5px;background:var(--surface2);border:1px solid ${String(o.v.transporte||'').trim()?'var(--border)':'var(--yellow)'};border-radius:5px;color:var(--text)"><option value="">🚚 sin transporte…</option>${TRANSPORTES.map(t=>`<option${String(o.v.transporte||'')===t.nombre?' selected':''}>${t.nombre}</option>`).join('')}<option value="__nuevo__">➕ Nuevo transporte…</option></select>`:'—'}</td>
-            <td><input type="date" value="${iso}" onchange="asignarFechaEntrega(${o.i}, this.value)" style="font-size:11px;padding:2px 5px;background:var(--surface2);border:1px solid var(--border);border-radius:5px;color:var(--text)"></td>
+            <td><input type="date" value="${iso}" onchange="programarFechaEntrega(${o.i}, this.value, this)" onblur="confirmarFechaEntrega(${o.i}, this.value)" style="font-size:11px;padding:2px 5px;background:var(--surface2);border:1px solid var(--border);border-radius:5px;color:var(--text)"></td>
             <td style="white-space:nowrap">
               <button class="btn btn-ghost btn-sm" style="padding:2px 8px;font-size:10px" onclick="agendaIrASemana('${iso}')">Ir</button>
               <button class="btn btn-ghost btn-sm" style="padding:2px 8px;font-size:10px;color:var(--yellow)" onclick="quitarFechaEntrega(${o.i})" title="Quitar la fecha">✕</button>
