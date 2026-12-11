@@ -6362,7 +6362,8 @@ function renderAgenda(){
     const lts = carga.reduce((s,o)=>s+(parseFloat(o.v.cant)||0),0);
     const tam = carga.reduce((s,o)=>s+tamboresVenta(o.v),0);
     const viajes = viajesNecesarios(items);
-    const excede = lts > CAP_VIAJE.litros || tam > CAP_VIAJE.tambores || items.length > CAP_VIAJE.entregas;
+    const retiran = items.length - carga.length;   // retiro en depósito: no las hago yo
+    const excede = lts > CAP_VIAJE.litros || tam > CAP_VIAJE.tambores || carga.length > CAP_VIAJE.entregas;
     const col = excede ? 'var(--yellow)' : 'var(--green)';
     const esHoy = _mismaFecha(d, hoy);
     return `
@@ -6371,7 +6372,7 @@ function renderAgenda(){
       <div style="border-bottom:1px solid var(--border);padding-bottom:7px;margin-bottom:9px">
         <div style="font-size:12px;font-weight:600;color:${esHoy?'var(--accent)':'var(--text)'}">${DIAS_SEM[(d.getDay()+6)%7]} ${d.getDate()}/${d.getMonth()+1}${esHoy?' · HOY':''}</div>
         <div style="font-size:10px;font-family:var(--mono);color:${col};margin-top:2px">
-          ${Math.round(lts).toLocaleString('es-AR')}/${CAP_VIAJE.litros} L · ${items.length} ${items.length===1?'entrega':'entregas'}${tam?' · '+tam+'🛢️':''}
+          ${Math.round(lts).toLocaleString('es-AR')}/${CAP_VIAJE.litros} L · ${carga.length} ${carga.length===1?'entrega':'entregas'}${tam?' · '+tam+'🛢️':''}${retiran?` · <span style="color:var(--muted)">${retiran} retira${retiran>1?'n':''}</span>`:''}
         </div>
         ${viajes>1?`<div style="font-size:10px;color:var(--yellow);margin-top:2px">⚠️ ${viajes} viajes</div>`:''}
         ${items.length?`<button class="btn btn-ghost btn-sm" style="padding:1px 7px;font-size:10px;margin-top:5px" onclick="imprimirHojaRuta('${iso}')">🖨️ Hoja de ruta</button>`:''}
@@ -6406,7 +6407,7 @@ function renderAgenda(){
             <td style="font-family:var(--mono);color:var(--accent2)">${_nombreDia(f).slice(0,3)} ${_fmtDMY(f)}</td>
             <td>${o.v.cliente}</td>
             <td style="text-align:right;font-family:var(--mono)">${Math.round(parseFloat(o.v.cant)||0).toLocaleString('es-AR')} L${tamboresVenta(o.v)?' · '+tamboresVenta(o.v)+'🛢️':''}</td>
-            <td>${o.v.zona||'—'}</td>
+            <td>${!ocupaCamioneta(o.v)?'<span style="background:#8b94b022;color:#8b94b0;padding:1px 7px;border-radius:20px;font-size:10px;white-space:nowrap">🏠 retira</span>':(o.v.zona||'—')}</td>
             <td>${L.loc}</td>
             <td>${usaTransporte(o.v)?`<select onchange="asignarTransporte(${o.i}, this.value)" style="font-size:11px;padding:2px 5px;background:var(--surface2);border:1px solid ${String(o.v.transporte||'').trim()?'var(--border)':'var(--yellow)'};border-radius:5px;color:var(--text)"><option value="">🚚 sin transporte…</option>${TRANSPORTES.map(t=>`<option${String(o.v.transporte||'')===t.nombre?' selected':''}>${t.nombre}</option>`).join('')}<option value="__nuevo__">➕ Nuevo transporte…</option></select>`:'—'}</td>
             <td><input type="date" value="${iso}" onchange="asignarFechaEntrega(${o.i}, this.value)" style="font-size:11px;padding:2px 5px;background:var(--surface2);border:1px solid var(--border);border-radius:5px;color:var(--text)"></td>
@@ -6469,9 +6470,10 @@ function _filasRuta(items){
     // en una columna que dice Transporte.
     const transp = String(v.transporte||'').trim();
     const extraT = [v.transporteModo, v.transporteDir].filter(x=>x && String(x).trim() && String(x)!=='—').join(' · ');
-    return `<tr>
-      <td style="text-align:center;font-weight:bold">${v.ordenEntrega||k+1}</td>
-      <td>${v.cliente}</td>
+    const retira = !ocupaCamioneta(v);   // no se maneja hasta ahí: viene el cliente
+    return `<tr${retira?' style="opacity:.75"':''}>
+      <td style="text-align:center;font-weight:bold">${retira?'—':(v.ordenEntrega||k+1)}</td>
+      <td>${v.cliente}${retira?'<br><span class="chico">🏠 RETIRA EN DEPÓSITO — no sale el camión</span>':''}</td>
       <td>${L.dir}</td>
       <td>${L.loc}</td>
       <td>${L.tel}</td>
@@ -6507,8 +6509,10 @@ function _resumenCarga(items){
   const tam = carga.reduce((s,o)=>s+tamboresVenta(o.v),0);
   const viajes = viajesNecesarios(items);
   const cob = items.filter(o=>String(o.v.pagado||'')!=='Sí').reduce((s,o)=>s+(parseFloat(o.v.total)||0),0);
-  return `${items.length} ${items.length===1?'parada':'paradas'} · ${Math.round(lts).toLocaleString('es-AR')} L en camioneta`
+  const retiran = items.length - carga.length;
+  return `${carga.length} ${carga.length===1?'parada':'paradas'} · ${Math.round(lts).toLocaleString('es-AR')} L en camioneta`
        + (tam?` · ${tam} ${tam===1?'tambor':'tambores'}`:'')
+       + (retiran?` · ${retiran} ${retiran===1?'retira':'retiran'} en depósito`:'')
        + (cob>0?` · <span class="cobrar">a cobrar $${Math.round(cob).toLocaleString('es-AR')}</span>`:' · todo pagado')
        + (viajes>1?` · <span class="alerta">no entra en un viaje: ${viajes} viajes</span>`:'');
 }
