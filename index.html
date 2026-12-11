@@ -6660,6 +6660,11 @@ function renderPendientes() {
         </div>
       </div>
     </div>`).join('')||'<div style="color:var(--muted);text-align:center;padding:20px">Sin pendientes ✓</div>';
+
+  // La agenda mira las mismas ventas: si está a la vista, se redibuja también.
+  // Sin esto, editar una venta dejaba la tarjeta con los litros viejos hasta recargar.
+  if(document.getElementById('panel-agenda')?.style.display === 'block'
+     && typeof renderAgenda === 'function') renderAgenda();
 }
 
 function marcarEntregado(idx){VENTAS[idx].entregado='Sí';actualizarBadge();notify('✓ Marcado como entregado');renderPendientes();}
